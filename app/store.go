@@ -78,6 +78,28 @@ func parseVault(plain []byte) (*Vault, error) {
 	return &v, nil
 }
 
+// mergeImported appends imported entries whose site+user isn't already in
+// existing (or earlier in imported). Clashing entries are returned as skipped
+// rather than overwriting, since an import file is usually an older backup.
+func mergeImported(existing, imported []Entry) (merged, skipped []Entry) {
+	type id struct{ site, user string }
+	seen := make(map[id]bool, len(existing)+len(imported))
+	for _, e := range existing {
+		seen[id{e.Site, e.User}] = true
+	}
+	merged = existing
+	for _, e := range imported {
+		k := id{e.Site, e.User}
+		if seen[k] {
+			skipped = append(skipped, e)
+			continue
+		}
+		seen[k] = true
+		merged = append(merged, e)
+	}
+	return merged, skipped
+}
+
 func saveVault(v *Vault, key []byte) error {
 	v.Version = vaultVersion
 	b, err := json.MarshalIndent(v, "", " ")

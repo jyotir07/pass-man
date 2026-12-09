@@ -357,9 +357,19 @@ func runCommand(cmd string, args []string, v *Vault, key, salt []byte) {
 				imported[i].Updated = now
 			}
 		}
-		v.Entries = append(v.Entries, imported...)
-		saveOrDie(v, key)
-		fmt.Printf("imported %d entries\n", len(imported))
+		var skipped []Entry
+		v.Entries, skipped = mergeImported(v.Entries, imported)
+		added := len(imported) - len(skipped)
+		if added > 0 {
+			saveOrDie(v, key)
+		}
+		fmt.Printf("imported %d entries\n", added)
+		if len(skipped) > 0 {
+			fmt.Printf("skipped %d already present (use `update` to change them):\n", len(skipped))
+			for _, e := range skipped {
+				fmt.Printf("  %-20s %s\n", e.Site, e.User)
+			}
+		}
 
 	case "totp-add":
 		if len(args) < 2 {

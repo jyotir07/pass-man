@@ -70,14 +70,24 @@ func decrypt(ciphertext, key []byte) ([]byte, error) {
 	return gcm.Open(nil, ciphertext[:ns], ciphertext[ns:], nil)
 }
 
+const passChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*"
+
 func genPass(length int) string {
-	const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*"
-	b := make([]byte, length)
-	io.ReadFull(rand.Reader, b)
-	for i := range b {
-		b[i] = chars[int(b[i])%len(chars)]
+	// A plain byte % len(passChars) favours the first 256 % len(passChars)
+	// chars. Rejecting bytes at or above the largest multiple of the charset
+	// size keeps every char equally likely.
+	limit := 256 - 256%len(passChars)
+	out := make([]byte, 0, length)
+	buf := make([]byte, length)
+	for len(out) < length {
+		rand.Read(buf)
+		for _, c := range buf {
+			if int(c) < limit && len(out) < length {
+				out = append(out, passChars[int(c)%len(passChars)])
+			}
+		}
 	}
-	return string(b)
+	return string(out)
 }
 
 // zeroize overwrites a byte slice with zeros so the secret can't be recovered

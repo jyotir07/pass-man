@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"io"
+	"strings"
 	"testing"
 )
 
@@ -120,6 +121,15 @@ func TestGenPassLength(t *testing.T) {
 		p := genPass(n)
 		if len(p) != n {
 			t.Errorf("genPass(%d) length = %d", n, len(p))
+		}
+	}
+}
+
+func TestGenPassUsesOnlyCharset(t *testing.T) {
+	p := genPass(1000)
+	for i := 0; i < len(p); i++ {
+		if !strings.ContainsRune(passChars, rune(p[i])) {
+			t.Fatalf("genPass produced char %q outside charset", p[i])
 		}
 	}
 }

@@ -156,3 +156,40 @@ func TestLoadVaultMissingFile(t *testing.T) {
 		t.Errorf("expected empty vault, got %+v", v.Entries)
 	}
 }
+
+func TestMergeImportedSkipsDuplicates(t *testing.T) {
+	existing := []Entry{
+		{Site: "github", User: "a", Pass: "current"},
+		{Site: "gmail", User: "a", Pass: "x"},
+	}
+	imported := []Entry{
+		{Site: "github", User: "a", Pass: "old"}, // clashes with existing
+		{Site: "github", User: "b", Pass: "y"},   // same site, new user
+		{Site: "aws", User: "a", Pass: "z"},
+		{Site: "aws", User: "a", Pass: "z2"}, // duplicate within the import
+	}
+	merged, skipped := mergeImported(existing, imported)
+
+	if len(merged) != 4 {
+		t.Fatalf("merged len = %d, want 4: %+v", len(merged), merged)
+	}
+	if len(skipped) != 2 {
+		t.Fatalf("skipped len = %d, want 2: %+v", len(skipped), skipped)
+	}
+	if merged[0].Pass != "current" {
+		t.Errorf("existing entry overwritten: pass = %q", merged[0].Pass)
+	}
+	for _, e := range merged {
+		if e.Site == "aws" && e.Pass != "z" {
+			t.Errorf("first aws entry should win, got pass %q", e.Pass)
+		}
+	}
+}
+
+func TestMergeImportedIntoEmptyVault(t *testing.T) {
+	imported := []Entry{{Site: "a", User: "u"}, {Site: "b", User: "u"}}
+	merged, skipped := mergeImported(nil, imported)
+	if len(merged) != 2 || len(skipped) != 0 {
+		t.Fatalf("merged=%d skipped=%d, want 2/0", len(merged), len(skipped))
+	}
+}

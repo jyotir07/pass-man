@@ -158,7 +158,7 @@ $ ./passman.exe export --csv > backup.csv
 ```
 passman.exe import <file>
 ```
-Imports entries from a JSON or CSV file (detected by file extension). CSV files should have a header row: `site,user,password,totp_secret`.
+Imports entries from a JSON or CSV file (detected by file extension). CSV files should have a header row: `site,user,password,totp_secret`. Entries whose site + user already exist in the vault are skipped (never overwritten) and listed, so re-importing the same file is safe.
 ```
 $ ./passman.exe import backup.json
 Master password:

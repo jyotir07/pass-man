@@ -6,14 +6,22 @@ import (
 	"strconv"
 )
 
+// main is the only place that calls os.Exit: os.Exit skips deferred calls,
+// so exiting anywhere deeper would leave the key and master password
+// un-zeroized.
 func main() {
-	if len(os.Args) < 2 {
-		usage()
-		return
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
+}
 
-	cmd := os.Args[1]
-	args := os.Args[2:]
+func run(argv []string) error {
+	if len(argv) < 1 {
+		usage()
+		return nil
+	}
+	cmd, args := argv[0], argv[1:]
 
 	// gen doesn't touch the vault, so skip unlocking.
 	if cmd == "gen" {
@@ -25,30 +33,35 @@ func main() {
 			}
 		}
 		fmt.Println(genPass(length))
-		return
+		return nil
 	}
 
-	checkLock()
+	command, ok := commands[cmd]
+	if !ok {
+		usage()
+		return nil
+	}
 
+	if err := checkLock(); err != nil {
+		return err
+	}
 	salt, err := getOrCreateSalt()
 	if err != nil {
-		fmt.Printf("salt error: %s\n", err)
-		os.Exit(1)
+		return fmt.Errorf("salt error: %w", err)
 	}
-	pass := promptPass("Master password: ")
-	key := deriveKey(pass, salt)
-
-	// Wipe the master password and derived key before the process exits so
-	// they're not recoverable from a core dump or swap file.
+	pass, err := promptPass("Master password: ")
+	if err != nil {
+		return err
+	}
 	defer zeroize(pass)
+	key := deriveKey(pass, salt)
 	defer zeroize(key)
 
 	vault, err := loadVault(key)
 	if err != nil {
-		recordFailure()
-		os.Exit(1)
+		return recordFailure()
 	}
 	resetLock()
 
-	runCommand(cmd, args, vault, key, salt)
+	return command(&session{vault: vault, key: key, salt: salt}, args)
 }

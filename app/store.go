@@ -170,10 +170,10 @@ func atomicWrite(path string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
-func checkLock() {
+func checkLock() error {
 	data, err := os.ReadFile(lockFile)
 	if err != nil {
-		return
+		return nil
 	}
 	var li LockInfo
 	json.Unmarshal(data, &li)
@@ -181,14 +181,15 @@ func checkLock() {
 		elapsed := time.Since(time.Unix(li.LockedAt, 0))
 		if elapsed < lockDuration {
 			remaining := (lockDuration - elapsed).Round(time.Second)
-			fmt.Printf("vault locked — too many failed attempts. try again in %s\n", remaining)
-			os.Exit(1)
+			return fmt.Errorf("vault locked — too many failed attempts. try again in %s", remaining)
 		}
 		os.Remove(lockFile)
 	}
+	return nil
 }
 
-func recordFailure() {
+// recordFailure counts a failed unlock and returns the error to report.
+func recordFailure() error {
 	var li LockInfo
 	data, err := os.ReadFile(lockFile)
 	if err == nil {
@@ -202,10 +203,9 @@ func recordFailure() {
 	os.WriteFile(lockFile, b, 0600)
 	remaining := maxAttempts - li.Attempts
 	if remaining > 0 {
-		fmt.Printf("wrong master password (%d attempts remaining)\n", remaining)
-	} else {
-		fmt.Printf("vault locked for %s — too many failed attempts\n", lockDuration)
+		return fmt.Errorf("wrong master password (%d attempts remaining)", remaining)
 	}
+	return fmt.Errorf("vault locked for %s — too many failed attempts", lockDuration)
 }
 
 func resetLock() {

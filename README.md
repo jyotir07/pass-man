@@ -16,10 +16,10 @@ go build -o passman.exe ./app
 ./passman.exe <command>
 ```
 
-The first time you run any command (except `gen`), the vault directory and a `.salt` file are created automatically. From then on, every command will prompt for your master password.
+Every command except `gen` prompts for your master password. The vault directory is created on first run, and `data.json` the first time a command saves.
 
 ### Where the vault lives
-passman keeps `data.json`, `.salt` and `data.json.bak` in one directory, independent of where you run it from:
+passman keeps `data.json` and `data.json.bak` in one directory, independent of where you run it from:
 
 | OS | Default location |
 |----|------------------|
@@ -228,8 +228,8 @@ master password changed
 |------|-----|
 | Encryption | AES-256-GCM |
 | Key derivation | Argon2id (from master password + salt) |
-| Storage | `data.json` (encrypted binary) |
-| Salt | `.salt` (auto-created on first run) |
+| Storage | `data.json`: a header (format version, Argon2id parameters, salt) followed by the encrypted vault |
+| Integrity | The header is authenticated by GCM, so editing it (e.g. lowering the Argon2 cost) makes decryption fail |
 | Clipboard | Password copied, auto-clears after 30s |
 | Brute-force protection | Vault locks for 5 min after 5 wrong attempts |
 | Concurrent use | OS file lock on `vault.lock`: shared for reads, exclusive for writes |
@@ -238,8 +238,9 @@ master password changed
 
 ## Important
 
-- **Back up both `data.json` and `.salt`** — losing `.salt` means you cannot decrypt your vault, even with the correct master password.
-- Both files live in the vault directory (see [Where the vault lives](#where-the-vault-lives)), not the current directory.
+- **Back up `data.json`** — it is self-contained; the salt and key-derivation settings are stored inside it.
+- Vaults from before v6 also need the separate `.salt` file. passman reads it and rewrites `data.json` in the new format on the next save, but keeps `.salt`: the first `data.json.bak` after the upgrade is still in the old format and needs it.
+- These files live in the vault directory (see [Where the vault lives](#where-the-vault-lives)), not the current directory.
 - If you forget your master password, there is no recovery.
 - `data.json` from v1 (plaintext) is not compatible — re-add entries after upgrading.
 
@@ -247,4 +248,4 @@ master password changed
 
 ## Roadmap
 
-See [PLAN.md](PLAN.md). Next up (v6): a single self-contained vault file (no separate `.salt`).
+See [PLAN.md](PLAN.md). Next up (v6): stronger default Argon2id cost and telling a corrupted vault apart from a wrong master password.

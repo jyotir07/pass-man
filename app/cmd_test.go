@@ -48,6 +48,7 @@ func TestCmdDeleteRemovesSelectedEntry(t *testing.T) {
 			{Site: "aws", User: "a", Pass: "2"},
 		}},
 		key: make([]byte, keySize),
+		kdf: newKDFParams(),
 	}
 	if err := cmdDelete(s, []string{"aws"}); err != nil {
 		t.Fatalf("delete: %v", err)

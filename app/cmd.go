@@ -28,11 +28,11 @@ var errNotFound = errors.New("not found")
 type session struct {
 	vault *Vault
 	key   []byte
-	salt  []byte
+	kdf   kdfParams
 }
 
 func (s *session) save() error {
-	if err := saveVault(s.vault, s.key); err != nil {
+	if err := saveVault(s.vault, s.key, s.kdf); err != nil {
 		return fmt.Errorf("save failed: %w", err)
 	}
 	return nil
@@ -477,9 +477,9 @@ func cmdChangeMaster(s *session, args []string) error {
 		return err
 	}
 	defer zeroize(newPass)
-	newKey := deriveKey(newPass, s.salt)
+	newKey := deriveKey(newPass, s.kdf)
 	defer zeroize(newKey)
-	if err := saveVault(s.vault, newKey); err != nil {
+	if err := saveVault(s.vault, newKey, s.kdf); err != nil {
 		return fmt.Errorf("save failed: %w", err)
 	}
 	fmt.Println("master password changed")

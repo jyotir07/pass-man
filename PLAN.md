@@ -46,7 +46,7 @@
 ## v6 (planned) — storage core
 - [x] Resolve vault path from `PASSMAN_VAULT`, falling back to `os.UserConfigDir()/passman/` (not CWD)
 - [x] `loadVault`: treat only `os.IsNotExist` as a fresh vault; fail loudly on any other read error
-- [ ] Exclusive inter-process lock (`vault.lock`) held across load → modify → save
+- [x] Inter-process lock (`vault.lock`) held across load → modify → save; shared for read-only commands
 - [ ] Self-describing vault header: magic, format version, KDF id + Argon2 params, salt, nonce
 - [ ] Bind the header as GCM associated data so tampering with params breaks decryption
 - [ ] Retire `.salt` (legacy fallback: no magic → old format + `.salt`)

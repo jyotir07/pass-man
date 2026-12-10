@@ -29,6 +29,8 @@ passman keeps `data.json`, `.salt` and `data.json.bak` in one directory, indepen
 
 Set `PASSMAN_VAULT` to a directory to use a different location.
 
+The directory also holds `vault.lock` and, after a wrong password, `attempts.json`. Read-only commands (`get`, `list`, `search`, `export`, `totp`, `audit`, `breach-check`, `expiry`) can run side by side. A command that changes the vault needs it to itself; if another passman process is using the vault, it stops with "vault is in use by another passman process" rather than risk losing changes.
+
 **Upgrading from an older version:** earlier versions stored the vault in the current directory. If passman finds a `data.json` there and none in the vault directory, it stops and tells you where to move it, rather than starting a new, empty vault. Move `data.json` and `.salt` (and `data.json.bak` if present) into the vault directory, or point `PASSMAN_VAULT` at the old folder.
 
 ---
@@ -230,6 +232,7 @@ master password changed
 | Salt | `.salt` (auto-created on first run) |
 | Clipboard | Password copied, auto-clears after 30s |
 | Brute-force protection | Vault locks for 5 min after 5 wrong attempts |
+| Concurrent use | OS file lock on `vault.lock`: shared for reads, exclusive for writes |
 
 ---
 
@@ -244,4 +247,4 @@ master password changed
 
 ## Roadmap
 
-See [PLAN.md](PLAN.md). Next up (v6): safe concurrent access and a single self-contained vault file (no separate `.salt`).
+See [PLAN.md](PLAN.md). Next up (v6): a single self-contained vault file (no separate `.salt`).

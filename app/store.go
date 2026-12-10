@@ -12,12 +12,13 @@ import (
 )
 
 const (
-	dataFileName = "data.json"
-	saltFileName = ".salt"
-	lockFileName = ".lock"
-	maxAttempts  = 5
-	lockDuration = 5 * time.Minute
-	vaultVersion = 5
+	dataFileName      = "data.json"
+	saltFileName      = ".salt"
+	attemptsFileName  = "attempts.json"
+	vaultLockFileName = "vault.lock"
+	maxAttempts       = 5
+	lockDuration      = 5 * time.Minute
+	vaultVersion      = 5
 	// defaultExpiryDays is the default age (in days) at which a password
 	// is flagged as stale by `list` / `expiry`.
 	defaultExpiryDays = 365
@@ -25,14 +26,17 @@ const (
 
 // Vault file paths. Set by useVaultDir at startup; tests override them.
 var (
-	dataFile = dataFileName
-	saltFile = saltFileName
-	lockFile = lockFileName
+	dataFile      = dataFileName
+	saltFile      = saltFileName
+	attemptsFile  = attemptsFileName
+	vaultLockFile = vaultLockFileName
 )
 
 // errDecrypt means the vault file was read but failed authenticated
 // decryption: a wrong master password (or a tampered file).
 var errDecrypt = errors.New("vault decryption failed")
+
+var errVaultBusy = errors.New("vault is in use by another passman process")
 
 // resolveVaultDir picks the vault directory: $PASSMAN_VAULT if set,
 // otherwise <user config dir>/passman. It never depends on the CWD, so
@@ -54,8 +58,31 @@ func useVaultDir(dir string) error {
 	}
 	dataFile = filepath.Join(dir, dataFileName)
 	saltFile = filepath.Join(dir, saltFileName)
-	lockFile = filepath.Join(dir, lockFileName)
+	attemptsFile = filepath.Join(dir, attemptsFileName)
+	vaultLockFile = filepath.Join(dir, vaultLockFileName)
 	return nil
+}
+
+// acquireVaultLock takes an OS file lock on vaultLockFile, shared for
+// read-only commands and exclusive for ones that save, and fails fast with
+// errVaultBusy instead of waiting. Without it, two processes could each load
+// the vault and the later save would drop the other's changes. The lock is
+// released when the returned file is closed or the process exits; the lock
+// file itself is never deleted, as removing it would let a second process
+// lock a new file while the first still holds the old one.
+func acquireVaultLock(exclusive bool) (*os.File, error) {
+	f, err := os.OpenFile(vaultLockFile, os.O_RDWR|os.O_CREATE, 0600)
+	if err != nil {
+		return nil, fmt.Errorf("open vault lock: %w", err)
+	}
+	if err := tryLock(f, exclusive); err != nil {
+		f.Close()
+		if errors.Is(err, errVaultBusy) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("lock vault: %w", err)
+	}
+	return f, nil
 }
 
 // checkLegacyVault refuses to start a fresh vault in dir while a pre-v6
@@ -229,8 +256,8 @@ func atomicWrite(path string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
-func checkLock() error {
-	data, err := os.ReadFile(lockFile)
+func checkLockout() error {
+	data, err := os.ReadFile(attemptsFile)
 	if err != nil {
 		return nil
 	}
@@ -242,7 +269,7 @@ func checkLock() error {
 			remaining := (lockDuration - elapsed).Round(time.Second)
 			return fmt.Errorf("vault locked — too many failed attempts. try again in %s", remaining)
 		}
-		os.Remove(lockFile)
+		os.Remove(attemptsFile)
 	}
 	return nil
 }
@@ -250,7 +277,7 @@ func checkLock() error {
 // recordFailure counts a failed unlock and returns the error to report.
 func recordFailure() error {
 	var li LockInfo
-	data, err := os.ReadFile(lockFile)
+	data, err := os.ReadFile(attemptsFile)
 	if err == nil {
 		json.Unmarshal(data, &li)
 	}
@@ -259,7 +286,7 @@ func recordFailure() error {
 		li.LockedAt = time.Now().Unix()
 	}
 	b, _ := json.Marshal(li)
-	os.WriteFile(lockFile, b, 0600)
+	os.WriteFile(attemptsFile, b, 0600)
 	remaining := maxAttempts - li.Attempts
 	if remaining > 0 {
 		return fmt.Errorf("wrong master password (%d attempts remaining)", remaining)
@@ -267,6 +294,6 @@ func recordFailure() error {
 	return fmt.Errorf("vault locked for %s — too many failed attempts", lockDuration)
 }
 
-func resetLock() {
-	os.Remove(lockFile)
+func resetAttempts() {
+	os.Remove(attemptsFile)
 }

@@ -178,8 +178,10 @@ func TestResolveVaultDir(t *testing.T) {
 }
 
 func TestCheckLegacyVault(t *testing.T) {
-	origData, origSalt, origLock := dataFile, saltFile, lockFile
-	defer func() { dataFile, saltFile, lockFile = origData, origSalt, origLock }()
+	origData, origSalt, origAttempts, origVaultLock := dataFile, saltFile, attemptsFile, vaultLockFile
+	defer func() {
+		dataFile, saltFile, attemptsFile, vaultLockFile = origData, origSalt, origAttempts, origVaultLock
+	}()
 
 	cwd := t.TempDir()
 	t.Chdir(cwd)
@@ -258,4 +260,42 @@ func TestMergeImportedIntoEmptyVault(t *testing.T) {
 	if len(merged) != 2 || len(skipped) != 0 {
 		t.Fatalf("merged=%d skipped=%d, want 2/0", len(merged), len(skipped))
 	}
+}
+
+func TestAcquireVaultLock(t *testing.T) {
+	orig := vaultLockFile
+	defer func() { vaultLockFile = orig }()
+	vaultLockFile = filepath.Join(t.TempDir(), vaultLockFileName)
+
+	r1, err := acquireVaultLock(false)
+	if err != nil {
+		t.Fatalf("first shared lock: %v", err)
+	}
+	r2, err := acquireVaultLock(false)
+	if err != nil {
+		t.Fatalf("second shared lock should coexist: %v", err)
+	}
+	if _, err := acquireVaultLock(true); !errors.Is(err, errVaultBusy) {
+		t.Fatalf("exclusive while shared held: err = %v, want errVaultBusy", err)
+	}
+	r1.Close()
+	r2.Close()
+
+	w, err := acquireVaultLock(true)
+	if err != nil {
+		t.Fatalf("exclusive after shared released: %v", err)
+	}
+	if _, err := acquireVaultLock(false); !errors.Is(err, errVaultBusy) {
+		t.Fatalf("shared while exclusive held: err = %v, want errVaultBusy", err)
+	}
+	if _, err := acquireVaultLock(true); !errors.Is(err, errVaultBusy) {
+		t.Fatalf("second exclusive: err = %v, want errVaultBusy", err)
+	}
+	w.Close()
+
+	w, err = acquireVaultLock(true)
+	if err != nil {
+		t.Fatalf("exclusive after release: %v", err)
+	}
+	w.Close()
 }

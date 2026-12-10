@@ -50,10 +50,15 @@ func run(argv []string) error {
 	if err := useVaultDir(dir); err != nil {
 		return err
 	}
+	lock, err := acquireVaultLock(!readOnlyCommands[cmd])
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	if err := checkLegacyVault(dir); err != nil {
 		return err
 	}
-	if err := checkLock(); err != nil {
+	if err := checkLockout(); err != nil {
 		return err
 	}
 	salt, err := getOrCreateSalt()
@@ -75,7 +80,7 @@ func run(argv []string) error {
 	if err != nil {
 		return err
 	}
-	resetLock()
+	resetAttempts()
 
 	return command(&session{vault: vault, key: key, salt: salt}, args)
 }

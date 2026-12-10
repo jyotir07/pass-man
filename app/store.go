@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/subtle"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -36,6 +37,9 @@ var (
 // errDecrypt means the vault file was read but failed authenticated
 // decryption: a wrong master password (or a tampered file).
 var errDecrypt = errors.New("vault decryption failed")
+
+// errCorrupt means the password check passed but the vault did not decrypt.
+var errCorrupt = errors.New("vault file is corrupted (the master password is correct)")
 
 var errVaultBusy = errors.New("vault is in use by another passman process")
 
@@ -126,13 +130,15 @@ type LockInfo struct {
 }
 
 const (
-	vaultMagic  = "PMV"
-	vaultFormat = 1
-	kdfArgon2id = 1
+	vaultMagic = "PMV"
+	// Format 1 has no password check; it is still read, and saved as 2.
+	vaultFormatV1 = 1
+	vaultFormat   = 2
+	kdfArgon2id   = 1
 )
 
 // vaultHeader is the fixed-size, big-endian start of a vault file, followed
-// by the GCM nonce and ciphertext. The whole header is GCM associated data,
+// by the password check (format 2 only), the GCM nonce and the ciphertext. The whole header is GCM associated data,
 // so editing any field (e.g. weakening the KDF cost) makes decryption fail.
 type vaultHeader struct {
 	Magic   [len(vaultMagic)]byte
@@ -147,6 +153,7 @@ type vaultHeader struct {
 // sealedVault is a vault file read from disk but not yet decrypted.
 type sealedVault struct {
 	kdf    kdfParams
+	check  []byte // password check; nil before format 2
 	header []byte // associated data; nil for a legacy file
 	body   []byte // nonce + ciphertext; nil when there is no vault yet
 }
@@ -187,7 +194,16 @@ func parseHeader(data []byte) (*sealedVault, error) {
 	if err != nil {
 		return nil, fmt.Errorf("vault header truncated: %w", err)
 	}
-	if h.Format != vaultFormat {
+	var check []byte
+	switch h.Format {
+	case vaultFormatV1:
+	case vaultFormat:
+		if len(data) < n+checkSize {
+			return nil, errors.New("vault header truncated")
+		}
+		check = data[n : n+checkSize]
+		n += checkSize
+	default:
 		return nil, fmt.Errorf("vault file format %d is not supported by this passman (want %d)", h.Format, vaultFormat)
 	}
 	if h.KDF != kdfArgon2id {
@@ -201,31 +217,51 @@ func parseHeader(data []byte) (*sealedVault, error) {
 	}
 	return &sealedVault{
 		kdf:    kdfParams{Time: h.Time, Memory: h.Memory, Threads: h.Threads, Salt: h.Salt[:]},
+		check:  check,
 		header: data[:n],
 		body:   data[n:],
 	}, nil
 }
 
-func (sv *sealedVault) open(key []byte) (*Vault, error) {
+// open decrypts the vault with the Argon2 output. Without a password check
+// (legacy and format 1) a wrong password and a damaged file look the same,
+// and both are reported as errDecrypt.
+func (sv *sealedVault) open(master []byte) (*Vault, error) {
 	if sv.body == nil {
 		return &Vault{Version: vaultVersion}, nil
 	}
+	key, corrupt := master, errDecrypt
+	if sv.check != nil {
+		encKey, check, err := splitKey(master)
+		if err != nil {
+			return nil, err
+		}
+		defer zeroize(encKey)
+		if subtle.ConstantTimeCompare(check, sv.check) != 1 {
+			return nil, errDecrypt
+		}
+		key, corrupt = encKey, fmt.Errorf("%w; restore %s.bak", errCorrupt, dataFile)
+	}
 	plain, err := decrypt(sv.body, key, sv.header)
 	if err != nil {
-		return nil, errDecrypt
+		return nil, corrupt
 	}
 	defer zeroize(plain)
 	return parseVault(plain)
 }
 
-func encodeHeader(kdf kdfParams) ([]byte, error) {
+func encodeHeader(kdf kdfParams, check []byte) ([]byte, error) {
 	if len(kdf.Salt) != saltSize {
 		return nil, fmt.Errorf("salt is %d bytes, want %d", len(kdf.Salt), saltSize)
 	}
 	h := vaultHeader{Format: vaultFormat, KDF: kdfArgon2id, Time: kdf.Time, Memory: kdf.Memory, Threads: kdf.Threads}
 	copy(h.Magic[:], vaultMagic)
 	copy(h.Salt[:], kdf.Salt)
-	return binary.Append(nil, binary.BigEndian, h)
+	b, err := binary.Append(nil, binary.BigEndian, h)
+	if err != nil {
+		return nil, err
+	}
+	return append(b, check...), nil
 }
 
 func parseVault(plain []byte) (*Vault, error) {
@@ -275,8 +311,13 @@ func mergeImported(existing, imported []Entry) (merged, skipped []Entry) {
 
 // saveVault always writes the header format, so a legacy vault is migrated
 // on its first save. .salt is left alone: data.json.bak may still need it.
-func saveVault(v *Vault, key []byte, kdf kdfParams) error {
-	header, err := encodeHeader(kdf)
+func saveVault(v *Vault, master []byte, kdf kdfParams) error {
+	key, check, err := splitKey(master)
+	if err != nil {
+		return err
+	}
+	defer zeroize(key)
+	header, err := encodeHeader(kdf, check)
 	if err != nil {
 		return err
 	}

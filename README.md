@@ -212,7 +212,7 @@ TOTP: 482931 (copied to clipboard)
 ```
 passman.exe change-master
 ```
-Re-encrypts the entire vault with a new master password.
+Re-encrypts the entire vault with a new master password, a fresh salt and the current Argon2id settings. Vaults created before v6 keep the old, cheaper settings (1 pass) until you run this; entering the same password again is fine. The previous version stays in `data.json.bak` and still opens with the old password.
 ```
 $ ./passman.exe change-master
 Master password:
@@ -227,11 +227,12 @@ master password changed
 | What | How |
 |------|-----|
 | Encryption | AES-256-GCM |
-| Key derivation | Argon2id (from master password + salt) |
+| Key derivation | Argon2id, t=3, 64 MiB, 4 lanes (RFC 9106 second recommended option), per-vault random salt |
 | Storage | `data.json`: a header (format version, Argon2id parameters, salt) followed by the encrypted vault |
 | Integrity | The header is authenticated by GCM, so editing it (e.g. lowering the Argon2 cost) makes decryption fail |
 | Clipboard | Password copied, auto-clears after 30s |
 | Brute-force protection | Vault locks for 5 min after 5 wrong attempts |
+| Wrong password vs damage | A password check value (HKDF from the Argon2 key) is stored in the header. A wrong password is reported as such; a right password with undecryptable data is reported as corruption, points you to `data.json.bak`, and does not count as a failed attempt |
 | Concurrent use | OS file lock on `vault.lock`: shared for reads, exclusive for writes |
 
 ---
@@ -248,4 +249,4 @@ master password changed
 
 ## Roadmap
 
-See [PLAN.md](PLAN.md). Next up (v6): stronger default Argon2id cost and telling a corrupted vault apart from a wrong master password.
+See [PLAN.md](PLAN.md). Next up (v7): usability — an interactive mode, tags, and notes/URL fields.

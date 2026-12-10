@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"os"
 	"path/filepath"
@@ -354,8 +355,10 @@ func TestTamperedHeaderFailsDecryption(t *testing.T) {
 	if err := os.WriteFile(dataFile, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadVault(key); !errors.Is(err, errDecrypt) {
-		t.Fatalf("tampered header: err = %v, want errDecrypt", err)
+	// The key here isn't derived from the header, so the password check still
+	// matches and only the GCM associated data can catch the edit.
+	if _, err := loadVault(key); !errors.Is(err, errCorrupt) {
+		t.Fatalf("tampered header: err = %v, want errCorrupt", err)
 	}
 }
 
@@ -367,7 +370,7 @@ func TestParseHeaderRejectsBadParams(t *testing.T) {
 	} {
 		kdf := newKDFParams()
 		edit(&kdf)
-		header, err := encodeHeader(kdf)
+		header, err := encodeHeader(kdf, make([]byte, checkSize))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -377,6 +380,13 @@ func TestParseHeaderRejectsBadParams(t *testing.T) {
 	}
 	if _, err := parseHeader([]byte(vaultMagic + "\x01")); err == nil {
 		t.Error("truncated header should be rejected")
+	}
+	header, err := encodeHeader(newKDFParams(), make([]byte, checkSize))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseHeader(header[:len(header)-1]); err == nil {
+		t.Error("format 2 header with a short password check should be rejected")
 	}
 }
 
@@ -425,5 +435,60 @@ func TestLegacyVaultMissingSalt(t *testing.T) {
 	_, err := readVault()
 	if err == nil || errors.Is(err, errDecrypt) {
 		t.Fatalf("legacy vault without .salt: err = %v, want a missing-salt error", err)
+	}
+}
+
+func TestCorruptedVaultIsNotWrongPassword(t *testing.T) {
+	useTempVault(t)
+	key := bytes.Repeat([]byte{3}, keySize)
+	if err := saveVault(&Vault{Entries: []Entry{{Site: "a", User: "u", Pass: "p"}}}, key, newKDFParams()); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(dataFile)
+	raw[len(raw)-1] ^= 1
+	if err := os.WriteFile(dataFile, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := loadVault(key)
+	if !errors.Is(err, errCorrupt) || errors.Is(err, errDecrypt) {
+		t.Fatalf("right password, damaged body: err = %v, want errCorrupt only", err)
+	}
+	if _, err := loadVault(bytes.Repeat([]byte{4}, keySize)); !errors.Is(err, errDecrypt) {
+		t.Fatalf("wrong password, damaged body: err = %v, want errDecrypt", err)
+	}
+}
+
+func TestFormatV1VaultOpensAndUpgradesOnSave(t *testing.T) {
+	useTempVault(t)
+	key := bytes.Repeat([]byte{5}, keySize)
+	kdf := newKDFParams()
+	h := vaultHeader{Format: vaultFormatV1, KDF: kdfArgon2id, Time: kdf.Time, Memory: kdf.Memory, Threads: kdf.Threads}
+	copy(h.Magic[:], vaultMagic)
+	copy(h.Salt[:], kdf.Salt)
+	header, err := binary.Append(nil, binary.BigEndian, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, err := encrypt([]byte(`{"version":5,"entries":[{"site":"a","user":"u","pass":"p"}]}`), key, header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(dataFile, append(header, enc...), 0600)
+
+	v, err := loadVault(key)
+	if err != nil || len(v.Entries) != 1 {
+		t.Fatalf("format 1 open = %+v, %v", v, err)
+	}
+	sv, _ := readVault()
+	if err := saveVault(v, key, sv.kdf); err != nil {
+		t.Fatal(err)
+	}
+	sv, err = readVault()
+	if err != nil || sv.check == nil {
+		t.Fatalf("after save: check = %v, err = %v; want a format 2 vault", sv.check, err)
+	}
+	if v, err := sv.open(key); err != nil || len(v.Entries) != 1 {
+		t.Fatalf("upgraded vault = %+v, %v", v, err)
 	}
 }

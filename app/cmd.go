@@ -477,9 +477,12 @@ func cmdChangeMaster(s *session, args []string) error {
 		return err
 	}
 	defer zeroize(newPass)
-	newKey := deriveKey(newPass, s.kdf)
+	// A fresh salt and the current defaults, so changing the password also
+	// moves an older vault up to the current Argon2 cost.
+	kdf := newKDFParams()
+	newKey := deriveKey(newPass, kdf)
 	defer zeroize(newKey)
-	if err := saveVault(s.vault, newKey, s.kdf); err != nil {
+	if err := saveVault(s.vault, newKey, kdf); err != nil {
 		return fmt.Errorf("save failed: %w", err)
 	}
 	fmt.Println("master password changed")

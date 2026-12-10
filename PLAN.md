@@ -43,15 +43,15 @@
 - [x] Don't accept `pass` as a CLI arg for `add` — prompt hidden (shell history leaks it)
 - [x] Expiry reminders (flag passwords older than N days)
 
-## v6 (planned) — storage core
+## v6 — storage core
 - [x] Resolve vault path from `PASSMAN_VAULT`, falling back to `os.UserConfigDir()/passman/` (not CWD)
 - [x] `loadVault`: treat only `os.IsNotExist` as a fresh vault; fail loudly on any other read error
 - [x] Inter-process lock (`vault.lock`) held across load → modify → save; shared for read-only commands
 - [x] Self-describing vault header: magic, format version, KDF id + Argon2 params, salt, nonce
 - [x] Bind the header as GCM associated data so tampering with params breaks decryption
 - [x] Retire `.salt` (legacy fallback: no magic → old format + `.salt`)
-- [ ] Raise default Argon2id cost; `change-master` re-derives with current defaults
-- [ ] Report a corrupted vault separately from a wrong master password
+- [x] Raise default Argon2id cost (RFC 9106 second recommended: t=3, 64 MiB, p=4); `change-master` re-derives with a fresh salt and current defaults
+- [x] Report a corrupted vault separately from a wrong master password (HKDF password check in the header)
 
 ## v7 (planned) — usability
 - [ ] Interactive TUI / REPL mode (browse/search without re-entering master password)

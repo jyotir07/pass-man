@@ -150,3 +150,13 @@ func TestDecryptRejectsWrongAssociatedData(t *testing.T) {
 		t.Fatal("decrypt should fail when the associated data differs")
 	}
 }
+
+func TestNewKDFParamsUsesDefaultsAndFreshSalt(t *testing.T) {
+	a, b := newKDFParams(), newKDFParams()
+	if a.Time != defaultArgon2.Time || a.Memory != defaultArgon2.Memory || a.Threads != defaultArgon2.Threads {
+		t.Fatalf("params = %+v, want defaults %+v", a, defaultArgon2)
+	}
+	if len(a.Salt) != saltSize || bytes.Equal(a.Salt, b.Salt) {
+		t.Fatal("each call should return a new random salt")
+	}
+}

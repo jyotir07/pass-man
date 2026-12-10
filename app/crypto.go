@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"fmt"
 	"io"
-	"os"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -16,29 +15,30 @@ const (
 	saltSize = 16
 )
 
-func getOrCreateSalt() ([]byte, error) {
-	salt, err := os.ReadFile(saltFile)
-	if err == nil {
-		return salt, nil
-	}
-	if !os.IsNotExist(err) {
-		return nil, err
-	}
-	salt = make([]byte, saltSize)
-	if _, err := io.ReadFull(rand.Reader, salt); err != nil {
-		return nil, err
-	}
-	if err := os.WriteFile(saltFile, salt, 0600); err != nil {
-		return nil, err
-	}
-	return salt, nil
+// kdfParams are the Argon2id inputs other than the password. They are stored
+// in the vault header so a vault keeps opening after the defaults change.
+type kdfParams struct {
+	Time    uint32
+	Memory  uint32 // KiB
+	Threads uint8
+	Salt    []byte
 }
 
-func deriveKey(pass, salt []byte) []byte {
-	return argon2.IDKey(pass, salt, 1, 64*1024, 4, keySize)
+// legacyArgon2 is what every pre-header vault used. It must never change.
+var legacyArgon2 = kdfParams{Time: 1, Memory: 64 * 1024, Threads: 4}
+
+func newKDFParams() kdfParams {
+	p := legacyArgon2
+	p.Salt = make([]byte, saltSize)
+	rand.Read(p.Salt)
+	return p
 }
 
-func encrypt(plain, key []byte) ([]byte, error) {
+func deriveKey(pass []byte, p kdfParams) []byte {
+	return argon2.IDKey(pass, p.Salt, p.Time, p.Memory, p.Threads, keySize)
+}
+
+func encrypt(plain, key, ad []byte) ([]byte, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
@@ -51,10 +51,10 @@ func encrypt(plain, key []byte) ([]byte, error) {
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
 		return nil, err
 	}
-	return gcm.Seal(nonce, nonce, plain, nil), nil
+	return gcm.Seal(nonce, nonce, plain, ad), nil
 }
 
-func decrypt(ciphertext, key []byte) ([]byte, error) {
+func decrypt(ciphertext, key, ad []byte) ([]byte, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
@@ -67,7 +67,7 @@ func decrypt(ciphertext, key []byte) ([]byte, error) {
 	if len(ciphertext) < ns {
 		return nil, fmt.Errorf("ciphertext too short")
 	}
-	return gcm.Open(nil, ciphertext[:ns], ciphertext[ns:], nil)
+	return gcm.Open(nil, ciphertext[:ns], ciphertext[ns:], ad)
 }
 
 const passChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*"

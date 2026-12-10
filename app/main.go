@@ -61,19 +61,19 @@ func run(argv []string) error {
 	if err := checkLockout(); err != nil {
 		return err
 	}
-	salt, err := getOrCreateSalt()
+	sealed, err := readVault()
 	if err != nil {
-		return fmt.Errorf("salt error: %w", err)
+		return err
 	}
 	pass, err := promptPass("Master password: ")
 	if err != nil {
 		return err
 	}
 	defer zeroize(pass)
-	key := deriveKey(pass, salt)
+	key := deriveKey(pass, sealed.kdf)
 	defer zeroize(key)
 
-	vault, err := loadVault(key)
+	vault, err := sealed.open(key)
 	if errors.Is(err, errDecrypt) {
 		return recordFailure()
 	}
@@ -82,5 +82,5 @@ func run(argv []string) error {
 	}
 	resetAttempts()
 
-	return command(&session{vault: vault, key: key, salt: salt}, args)
+	return command(&session{vault: vault, key: key, kdf: sealed.kdf}, args)
 }

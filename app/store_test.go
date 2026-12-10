@@ -100,7 +100,7 @@ func TestSaveLoadVaultRoundTrip(t *testing.T) {
 			{Site: "b", User: "u2", Pass: "p2", TOTP: "JBSWY3DPEHPK3PXP"},
 		},
 	}
-	if err := saveVault(v, key); err != nil {
+	if err := saveVault(v, key, newKDFParams()); err != nil {
 		t.Fatalf("save: %v", err)
 	}
 
@@ -134,7 +134,7 @@ func TestLoadVaultWrongKey(t *testing.T) {
 	k2 := bytes.Repeat([]byte{2}, keySize)
 
 	v := &Vault{Entries: []Entry{{Site: "x", User: "u", Pass: "p"}}}
-	if err := saveVault(v, k1); err != nil {
+	if err := saveVault(v, k1, newKDFParams()); err != nil {
 		t.Fatalf("save: %v", err)
 	}
 	if _, err := loadVault(k2); !errors.Is(err, errDecrypt) {
@@ -298,4 +298,132 @@ func TestAcquireVaultLock(t *testing.T) {
 		t.Fatalf("exclusive after release: %v", err)
 	}
 	w.Close()
+}
+
+// loadVault reads and opens dataFile with a ready-made key, as run does after
+// deriving it.
+func loadVault(key []byte) (*Vault, error) {
+	sv, err := readVault()
+	if err != nil {
+		return nil, err
+	}
+	return sv.open(key)
+}
+
+func useTempVault(t *testing.T) {
+	t.Helper()
+	origData, origSalt := dataFile, saltFile
+	t.Cleanup(func() { dataFile, saltFile = origData, origSalt })
+	dir := t.TempDir()
+	dataFile = filepath.Join(dir, dataFileName)
+	saltFile = filepath.Join(dir, saltFileName)
+}
+
+func TestSaveVaultWritesHeader(t *testing.T) {
+	useTempVault(t)
+	kdf := newKDFParams()
+	key := bytes.Repeat([]byte{3}, keySize)
+	if err := saveVault(&Vault{Entries: []Entry{{Site: "a", User: "u", Pass: "p"}}}, key, kdf); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(dataFile)
+	if !bytes.HasPrefix(raw, []byte(vaultMagic)) {
+		t.Fatalf("vault file does not start with magic: %q", raw[:8])
+	}
+	sv, err := readVault()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sv.kdf.Time != kdf.Time || sv.kdf.Memory != kdf.Memory || sv.kdf.Threads != kdf.Threads ||
+		!bytes.Equal(sv.kdf.Salt, kdf.Salt) {
+		t.Fatalf("kdf read back = %+v, want %+v", sv.kdf, kdf)
+	}
+	if _, err := os.Stat(saltFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("saving a new vault must not create .salt")
+	}
+}
+
+func TestTamperedHeaderFailsDecryption(t *testing.T) {
+	useTempVault(t)
+	key := bytes.Repeat([]byte{3}, keySize)
+	if err := saveVault(&Vault{}, key, newKDFParams()); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(dataFile)
+	raw[len(vaultMagic)+2+3]++ // low byte of Time: still a valid value
+	if err := os.WriteFile(dataFile, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadVault(key); !errors.Is(err, errDecrypt) {
+		t.Fatalf("tampered header: err = %v, want errDecrypt", err)
+	}
+}
+
+func TestParseHeaderRejectsBadParams(t *testing.T) {
+	for name, edit := range map[string]func(*kdfParams){
+		"zero time":   func(p *kdfParams) { p.Time = 0 },
+		"huge memory": func(p *kdfParams) { p.Memory = 1 << 30 },
+		"no threads":  func(p *kdfParams) { p.Threads = 0 },
+	} {
+		kdf := newKDFParams()
+		edit(&kdf)
+		header, err := encodeHeader(kdf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := parseHeader(header); err == nil {
+			t.Errorf("%s: parseHeader should reject the params", name)
+		}
+	}
+	if _, err := parseHeader([]byte(vaultMagic + "\x01")); err == nil {
+		t.Error("truncated header should be rejected")
+	}
+}
+
+func TestLegacyVaultOpensAndMigratesOnSave(t *testing.T) {
+	useTempVault(t)
+	pass := []byte("master")
+	salt := bytes.Repeat([]byte{9}, saltSize)
+	key := deriveKey(pass, withSalt(salt))
+	ct, err := encrypt([]byte(`{"version":5,"entries":[{"site":"a","user":"u","pass":"p"}]}`), key, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(saltFile, salt, 0600)
+	os.WriteFile(dataFile, ct, 0600)
+
+	sv, err := readVault()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := sv.open(deriveKey(pass, sv.kdf))
+	if err != nil || len(v.Entries) != 1 {
+		t.Fatalf("legacy open = %+v, %v", v, err)
+	}
+	if err := saveVault(v, key, sv.kdf); err != nil {
+		t.Fatal(err)
+	}
+
+	raw, _ := os.ReadFile(dataFile)
+	if !bytes.HasPrefix(raw, []byte(vaultMagic)) {
+		t.Fatal("save should migrate a legacy vault to the header format")
+	}
+	os.Remove(saltFile)
+	sv, err = readVault()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err = sv.open(deriveKey(pass, sv.kdf))
+	if err != nil || len(v.Entries) != 1 {
+		t.Fatalf("migrated vault with the same password and no .salt = %+v, %v", v, err)
+	}
+}
+
+func TestLegacyVaultMissingSalt(t *testing.T) {
+	useTempVault(t)
+	os.WriteFile(dataFile, bytes.Repeat([]byte{1}, 64), 0600)
+	_, err := readVault()
+	if err == nil || errors.Is(err, errDecrypt) {
+		t.Fatalf("legacy vault without .salt: err = %v, want a missing-salt error", err)
+	}
 }

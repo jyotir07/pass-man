@@ -47,9 +47,9 @@
 - [x] Resolve vault path from `PASSMAN_VAULT`, falling back to `os.UserConfigDir()/passman/` (not CWD)
 - [x] `loadVault`: treat only `os.IsNotExist` as a fresh vault; fail loudly on any other read error
 - [x] Inter-process lock (`vault.lock`) held across load → modify → save; shared for read-only commands
-- [ ] Self-describing vault header: magic, format version, KDF id + Argon2 params, salt, nonce
-- [ ] Bind the header as GCM associated data so tampering with params breaks decryption
-- [ ] Retire `.salt` (legacy fallback: no magic → old format + `.salt`)
+- [x] Self-describing vault header: magic, format version, KDF id + Argon2 params, salt, nonce
+- [x] Bind the header as GCM associated data so tampering with params breaks decryption
+- [x] Retire `.salt` (legacy fallback: no magic → old format + `.salt`)
 - [ ] Raise default Argon2id cost; `change-master` re-derives with current defaults
 - [ ] Report a corrupted vault separately from a wrong master password
 
@@ -66,4 +66,4 @@
 **Storage format changed in v2.**
 `data.json` is now encrypted binary. Old plaintext `data.json` files from v1 are not compatible — re-add entries after upgrading.
 
-The salt used for key derivation is stored in `.salt` (auto-created on first run). Back this file up alongside `data.json` — losing it means losing access to your vault.
+Since v6 the salt and Argon2id parameters live in the `data.json` header. Older vaults keep their salt in `.salt`; they are migrated to the header format on the next save, and `.salt` is kept for older backups.

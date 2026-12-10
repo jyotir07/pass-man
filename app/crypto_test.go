@@ -30,11 +30,11 @@ func TestEncryptDecryptRoundTrip(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			ct, err := encrypt(tc.data, key)
+			ct, err := encrypt(tc.data, key, nil)
 			if err != nil {
 				t.Fatalf("encrypt: %v", err)
 			}
-			pt, err := decrypt(ct, key)
+			pt, err := decrypt(ct, key, nil)
 			if err != nil {
 				t.Fatalf("decrypt: %v", err)
 			}
@@ -47,30 +47,30 @@ func TestEncryptDecryptRoundTrip(t *testing.T) {
 
 func TestDecryptWithWrongKeyFails(t *testing.T) {
 	k1, k2 := randKey(t), randKey(t)
-	ct, err := encrypt([]byte("secret"), k1)
+	ct, err := encrypt([]byte("secret"), k1, nil)
 	if err != nil {
 		t.Fatalf("encrypt: %v", err)
 	}
-	if _, err := decrypt(ct, k2); err == nil {
+	if _, err := decrypt(ct, k2, nil); err == nil {
 		t.Fatal("decrypt with wrong key should fail")
 	}
 }
 
 func TestDecryptCorruptedFails(t *testing.T) {
 	key := randKey(t)
-	ct, err := encrypt([]byte("secret"), key)
+	ct, err := encrypt([]byte("secret"), key, nil)
 	if err != nil {
 		t.Fatalf("encrypt: %v", err)
 	}
 	ct[len(ct)-1] ^= 0xff // corrupt auth tag
-	if _, err := decrypt(ct, key); err == nil {
+	if _, err := decrypt(ct, key, nil); err == nil {
 		t.Fatal("decrypt of corrupted ciphertext should fail")
 	}
 }
 
 func TestDecryptTooShortFails(t *testing.T) {
 	key := randKey(t)
-	if _, err := decrypt([]byte{1, 2, 3}, key); err == nil {
+	if _, err := decrypt([]byte{1, 2, 3}, key, nil); err == nil {
 		t.Fatal("decrypt of too-short input should fail")
 	}
 }
@@ -78,8 +78,8 @@ func TestDecryptTooShortFails(t *testing.T) {
 func TestEncryptNonceUniqueness(t *testing.T) {
 	key := randKey(t)
 	plain := []byte("same plaintext")
-	a, _ := encrypt(plain, key)
-	b, _ := encrypt(plain, key)
+	a, _ := encrypt(plain, key, nil)
+	b, _ := encrypt(plain, key, nil)
 	if bytes.Equal(a, b) {
 		t.Fatal("two encryptions of the same plaintext must differ (nonce reuse)")
 	}
@@ -88,8 +88,8 @@ func TestEncryptNonceUniqueness(t *testing.T) {
 func TestDeriveKeyDeterministic(t *testing.T) {
 	pass := []byte("correct horse battery staple")
 	salt := []byte("0123456789abcdef")
-	k1 := deriveKey(pass, salt)
-	k2 := deriveKey(pass, salt)
+	k1 := deriveKey(pass, withSalt(salt))
+	k2 := deriveKey(pass, withSalt(salt))
 	if !bytes.Equal(k1, k2) {
 		t.Fatal("deriveKey must be deterministic for same inputs")
 	}
@@ -100,8 +100,8 @@ func TestDeriveKeyDeterministic(t *testing.T) {
 
 func TestDeriveKeyDiffersOnSalt(t *testing.T) {
 	pass := []byte("correct horse battery staple")
-	k1 := deriveKey(pass, []byte("0123456789abcdef"))
-	k2 := deriveKey(pass, []byte("fedcba9876543210"))
+	k1 := deriveKey(pass, withSalt([]byte("0123456789abcdef")))
+	k2 := deriveKey(pass, withSalt([]byte("fedcba9876543210")))
 	if bytes.Equal(k1, k2) {
 		t.Fatal("deriveKey should differ with different salts")
 	}
@@ -109,8 +109,8 @@ func TestDeriveKeyDiffersOnSalt(t *testing.T) {
 
 func TestDeriveKeyDiffersOnPass(t *testing.T) {
 	salt := []byte("0123456789abcdef")
-	k1 := deriveKey([]byte("pass1"), salt)
-	k2 := deriveKey([]byte("pass2"), salt)
+	k1 := deriveKey([]byte("pass1"), withSalt(salt))
+	k2 := deriveKey([]byte("pass2"), withSalt(salt))
 	if bytes.Equal(k1, k2) {
 		t.Fatal("deriveKey should differ with different passwords")
 	}
@@ -131,5 +131,22 @@ func TestGenPassUsesOnlyCharset(t *testing.T) {
 		if !strings.ContainsRune(passChars, rune(p[i])) {
 			t.Fatalf("genPass produced char %q outside charset", p[i])
 		}
+	}
+}
+
+func withSalt(salt []byte) kdfParams {
+	p := legacyArgon2
+	p.Salt = salt
+	return p
+}
+
+func TestDecryptRejectsWrongAssociatedData(t *testing.T) {
+	key := bytes.Repeat([]byte{7}, keySize)
+	ct, err := encrypt([]byte("secret"), key, []byte("header-a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decrypt(ct, key, []byte("header-b")); err == nil {
+		t.Fatal("decrypt should fail when the associated data differs")
 	}
 }

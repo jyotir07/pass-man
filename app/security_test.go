@@ -123,12 +123,12 @@ func TestSaveVaultCreatesBackup(t *testing.T) {
 		key[i] = byte(i)
 	}
 
-	if err := saveVault(&Vault{Entries: []Entry{{Site: "a", User: "u", Pass: "p1"}}}, key); err != nil {
+	if err := saveVault(&Vault{Entries: []Entry{{Site: "a", User: "u", Pass: "p1"}}}, key, newKDFParams()); err != nil {
 		t.Fatalf("first save: %v", err)
 	}
 	first, _ := os.ReadFile(dataFile)
 
-	if err := saveVault(&Vault{Entries: []Entry{{Site: "a", User: "u", Pass: "p2"}}}, key); err != nil {
+	if err := saveVault(&Vault{Entries: []Entry{{Site: "a", User: "u", Pass: "p2"}}}, key, newKDFParams()); err != nil {
 		t.Fatalf("second save: %v", err)
 	}
 

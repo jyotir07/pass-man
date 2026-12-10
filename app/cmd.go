@@ -58,6 +58,19 @@ var commands = map[string]commandFunc{
 	"expiry":        cmdExpiry,
 }
 
+// readOnlyCommands never save, so they only take a shared vault lock.
+// Anything missing from this set gets an exclusive lock.
+var readOnlyCommands = map[string]bool{
+	"get":          true,
+	"list":         true,
+	"search":       true,
+	"export":       true,
+	"totp":         true,
+	"audit":        true,
+	"breach-check": true,
+	"expiry":       true,
+}
+
 func promptPass(label string) ([]byte, error) {
 	fmt.Print(label)
 	p, err := term.ReadPassword(int(os.Stdin.Fd()))

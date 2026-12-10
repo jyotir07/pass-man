@@ -88,3 +88,11 @@ func TestRunUnknownCommandSkipsUnlock(t *testing.T) {
 		t.Fatalf("run: %v", err)
 	}
 }
+
+func TestReadOnlyCommandsExist(t *testing.T) {
+	for name := range readOnlyCommands {
+		if _, ok := commands[name]; !ok {
+			t.Errorf("readOnlyCommands lists unknown command %q", name)
+		}
+	}
+}

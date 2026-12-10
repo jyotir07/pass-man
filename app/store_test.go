@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -136,8 +137,73 @@ func TestLoadVaultWrongKey(t *testing.T) {
 	if err := saveVault(v, k1); err != nil {
 		t.Fatalf("save: %v", err)
 	}
-	if _, err := loadVault(k2); err == nil {
-		t.Fatal("loadVault with wrong key should error")
+	if _, err := loadVault(k2); !errors.Is(err, errDecrypt) {
+		t.Fatalf("loadVault with wrong key: err = %v, want errDecrypt", err)
+	}
+}
+
+// A vault that exists but can't be read must error, not load as empty —
+// otherwise the next save replaces the real vault.
+func TestLoadVaultReadErrorIsNotFreshVault(t *testing.T) {
+	orig := dataFile
+	dataFile = t.TempDir() // a directory: exists, but ReadFile fails
+	defer func() { dataFile = orig }()
+
+	_, err := loadVault(bytes.Repeat([]byte{1}, keySize))
+	if err == nil {
+		t.Fatal("unreadable vault should error")
+	}
+	if errors.Is(err, errDecrypt) {
+		t.Fatal("read error must not be reported as a wrong password")
+	}
+}
+
+func TestResolveVaultDir(t *testing.T) {
+	want := t.TempDir()
+	t.Setenv("PASSMAN_VAULT", want)
+	got, err := resolveVaultDir()
+	if err != nil || got != want {
+		t.Fatalf("with PASSMAN_VAULT: got %q, %v; want %q", got, err, want)
+	}
+
+	t.Setenv("PASSMAN_VAULT", "")
+	base, err := os.UserConfigDir()
+	if err != nil {
+		t.Skipf("no user config dir: %v", err)
+	}
+	got, err = resolveVaultDir()
+	if err != nil || got != filepath.Join(base, "passman") {
+		t.Fatalf("default: got %q, %v; want %q", got, err, filepath.Join(base, "passman"))
+	}
+}
+
+func TestCheckLegacyVault(t *testing.T) {
+	origData, origSalt, origLock := dataFile, saltFile, lockFile
+	defer func() { dataFile, saltFile, lockFile = origData, origSalt, origLock }()
+
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	dir := filepath.Join(t.TempDir(), "passman")
+	if err := useVaultDir(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := checkLegacyVault(dir); err != nil {
+		t.Fatalf("no vault anywhere: %v", err)
+	}
+
+	if err := os.WriteFile(filepath.Join(cwd, dataFileName), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkLegacyVault(dir); err == nil {
+		t.Fatal("legacy vault in CWD with none in vault dir should error")
+	}
+
+	if err := os.WriteFile(dataFile, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkLegacyVault(dir); err != nil {
+		t.Fatalf("vault dir already has a vault: %v", err)
 	}
 }
 

@@ -16,7 +16,20 @@ go build -o passman.exe ./app
 ./passman.exe <command>
 ```
 
-The first time you run any command (except `gen`), a `.salt` file is created automatically. From then on, every command will prompt for your master password.
+The first time you run any command (except `gen`), the vault directory and a `.salt` file are created automatically. From then on, every command will prompt for your master password.
+
+### Where the vault lives
+passman keeps `data.json`, `.salt` and `data.json.bak` in one directory, independent of where you run it from:
+
+| OS | Default location |
+|----|------------------|
+| Windows | `%AppData%\passman` |
+| macOS | `~/Library/Application Support/passman` |
+| Linux | `$XDG_CONFIG_HOME/passman` (usually `~/.config/passman`) |
+
+Set `PASSMAN_VAULT` to a directory to use a different location.
+
+**Upgrading from an older version:** earlier versions stored the vault in the current directory. If passman finds a `data.json` there and none in the vault directory, it stops and tells you where to move it, rather than starting a new, empty vault. Move `data.json` and `.salt` (and `data.json.bak` if present) into the vault directory, or point `PASSMAN_VAULT` at the old folder.
 
 ---
 
@@ -223,7 +236,7 @@ master password changed
 ## Important
 
 - **Back up both `data.json` and `.salt`** — losing `.salt` means you cannot decrypt your vault, even with the correct master password.
-- `data.json` and `.salt` are read from and created in the **current directory**. Always run passman from the same folder, or it will start a new, empty vault.
+- Both files live in the vault directory (see [Where the vault lives](#where-the-vault-lives)), not the current directory.
 - If you forget your master password, there is no recovery.
 - `data.json` from v1 (plaintext) is not compatible — re-add entries after upgrading.
 
@@ -231,4 +244,4 @@ master password changed
 
 ## Roadmap
 
-See [PLAN.md](PLAN.md). Next up (v6): a fixed vault location, safe concurrent access, and a single self-contained vault file (no separate `.salt`).
+See [PLAN.md](PLAN.md). Next up (v6): safe concurrent access and a single self-contained vault file (no separate `.salt`).

@@ -3,15 +3,18 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
 )
 
 const (
-	saltFile     = ".salt"
-	lockFile     = ".lock"
+	dataFileName = "data.json"
+	saltFileName = ".salt"
+	lockFileName = ".lock"
 	maxAttempts  = 5
 	lockDuration = 5 * time.Minute
 	vaultVersion = 5
@@ -20,8 +23,60 @@ const (
 	defaultExpiryDays = 365
 )
 
-// Overridable for tests.
-var dataFile = "data.json"
+// Vault file paths. Set by useVaultDir at startup; tests override them.
+var (
+	dataFile = dataFileName
+	saltFile = saltFileName
+	lockFile = lockFileName
+)
+
+// errDecrypt means the vault file was read but failed authenticated
+// decryption: a wrong master password (or a tampered file).
+var errDecrypt = errors.New("vault decryption failed")
+
+// resolveVaultDir picks the vault directory: $PASSMAN_VAULT if set,
+// otherwise <user config dir>/passman. It never depends on the CWD, so
+// running passman from another folder can't silently start a new vault.
+func resolveVaultDir() (string, error) {
+	if dir := os.Getenv("PASSMAN_VAULT"); dir != "" {
+		return filepath.Abs(dir)
+	}
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", fmt.Errorf("locate config dir (set PASSMAN_VAULT to choose one): %w", err)
+	}
+	return filepath.Join(base, "passman"), nil
+}
+
+func useVaultDir(dir string) error {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return fmt.Errorf("create vault dir: %w", err)
+	}
+	dataFile = filepath.Join(dir, dataFileName)
+	saltFile = filepath.Join(dir, saltFileName)
+	lockFile = filepath.Join(dir, lockFileName)
+	return nil
+}
+
+// checkLegacyVault refuses to start a fresh vault in dir while a pre-v6
+// vault sits in the current directory. Starting anyway would create a new
+// salt and entries that moving the old files in later would overwrite.
+func checkLegacyVault(dir string) error {
+	if _, err := os.Stat(dataFile); err == nil {
+		return nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if _, err := os.Stat(dataFileName); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return fmt.Errorf("found %s in the current directory, but passman now keeps its vault in\n"+
+		"  %s\n"+
+		"move %s and %s (and %s.bak if present) there, or set PASSMAN_VAULT to this directory",
+		dataFileName, dir, dataFileName, saltFileName, dataFileName)
+}
 
 type Entry struct {
 	Site    string `json:"site"`
@@ -44,13 +99,17 @@ type LockInfo struct {
 
 func loadVault(key []byte) (*Vault, error) {
 	enc, err := os.ReadFile(dataFile)
-	if err != nil {
-		// Any read error (incl. missing file) → fresh vault.
+	if errors.Is(err, fs.ErrNotExist) {
 		return &Vault{Version: vaultVersion}, nil
+	}
+	if err != nil {
+		// Anything else (permissions, sharing violation, I/O) must not be
+		// mistaken for "no vault": the next save would replace the real one.
+		return nil, fmt.Errorf("read vault: %w", err)
 	}
 	plain, err := decrypt(enc, key)
 	if err != nil {
-		return nil, err
+		return nil, errDecrypt
 	}
 	return parseVault(plain)
 }

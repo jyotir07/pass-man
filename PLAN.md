@@ -44,8 +44,8 @@
 - [x] Expiry reminders (flag passwords older than N days)
 
 ## v6 (planned) — storage core
-- [ ] Resolve vault path from `PASSMAN_VAULT`, falling back to `os.UserConfigDir()/passman/` (not CWD)
-- [ ] `loadVault`: treat only `os.IsNotExist` as a fresh vault; fail loudly on any other read error
+- [x] Resolve vault path from `PASSMAN_VAULT`, falling back to `os.UserConfigDir()/passman/` (not CWD)
+- [x] `loadVault`: treat only `os.IsNotExist` as a fresh vault; fail loudly on any other read error
 - [ ] Exclusive inter-process lock (`vault.lock`) held across load → modify → save
 - [ ] Self-describing vault header: magic, format version, KDF id + Argon2 params, salt, nonce
 - [ ] Bind the header as GCM associated data so tampering with params breaks decryption

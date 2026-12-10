@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -42,6 +43,16 @@ func run(argv []string) error {
 		return nil
 	}
 
+	dir, err := resolveVaultDir()
+	if err != nil {
+		return err
+	}
+	if err := useVaultDir(dir); err != nil {
+		return err
+	}
+	if err := checkLegacyVault(dir); err != nil {
+		return err
+	}
 	if err := checkLock(); err != nil {
 		return err
 	}
@@ -58,8 +69,11 @@ func run(argv []string) error {
 	defer zeroize(key)
 
 	vault, err := loadVault(key)
-	if err != nil {
+	if errors.Is(err, errDecrypt) {
 		return recordFailure()
+	}
+	if err != nil {
+		return err
 	}
 	resetLock()
 
